@@ -163,7 +163,7 @@ namespace Kisib
                     foreach (BlockItem item in plan.OrderBy(i => i.AlreadyBlocked).ThenBy(i => i.Certificate.SubjectShortName, StringComparer.OrdinalIgnoreCase))
                     {
                         CertificateRecord c = item.Certificate;
-                        string guard = TrustCategories.ProtectedBy(c);
+                        string guard = TrustCategories.ProtectedBy(c, snapshot);
                         string action = item.AlreadyBlocked ? "already blocked" : allowedSet.Covers(c) ? "SKIP: on your never-block list" : guard != null && !includeProtected.Checked ? "SKIP: protected (" + guard + ")" : guard != null ? "add — PROTECTED (" + guard + ")" : "add to Disallowed";
                         ListViewItem row = new ListViewItem(new string[] { action, c.SubjectShortName, c.IssuerShortName,
                             c.SubjectCountry ?? "—", item.Reason, c.FoundInText, c.Sha256 });
@@ -171,7 +171,7 @@ namespace Kisib
                         grid.Items.Add(row);
                     }
                     grid.EndUpdate();
-                    plan = plan.Where(i => i.AlreadyBlocked || ((includeProtected.Checked || TrustCategories.ProtectedBy(i.Certificate) == null) && !allowedSet.Covers(i.Certificate))).ToList();
+                    plan = plan.Where(i => i.AlreadyBlocked || ((includeProtected.Checked || TrustCategories.ProtectedBy(i.Certificate, snapshot) == null) && !allowedSet.Covers(i.Certificate))).ToList();
                     int add = plan.Count(i => !i.AlreadyBlocked), roots = plan.Count(i => !i.AlreadyBlocked && i.Certificate.FoundIn.Any(p => p.IndexOf("\\Root\\", StringComparison.OrdinalIgnoreCase) >= 0));
                     go.Text = add == 0 ? "Nothing to block" : "Block " + add + " certificate" + (add == 1 ? "" : "s");
                     go.Enabled = add > 0 || keep.Checked;

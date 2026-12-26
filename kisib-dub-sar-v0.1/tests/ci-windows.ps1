@@ -17,7 +17,7 @@ $references = @('/reference:System.dll','/reference:System.Core.dll','/reference
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $Project 'src') -Filter '*.cs' | Select-Object -ExpandProperty FullName)
 $tests = @(Get-ChildItem -LiteralPath (Join-Path $Project 'tests') -Filter '*.cs' | Select-Object -ExpandProperty FullName)
 $testAssembly = Join-Path $resultDirectory 'Kisib.Verification.dll'
-& $compiler /nologo /target:library /platform:anycpu /warn:4 "/out:$testAssembly" @references @sources @tests 2>&1 | Tee-Object -FilePath (Join-Path $resultDirectory 'compilation.txt')
+& $compiler /nologo /target:library /platform:anycpu /warn:4 "/resource:$(Join-Path $Project 'assets\seals.pem'),Kisib.seals.pem" "/out:$testAssembly" @references @sources @tests 2>&1 | Tee-Object -FilePath (Join-Path $resultDirectory 'compilation.txt')
 if ($LASTEXITCODE -ne 0) { throw 'C# verification compilation failed.' }
 Add-Type -Path $testAssembly
 $result = [Kisib.Verification]::Run($Project)
@@ -29,7 +29,7 @@ if ($nativeActivity -ne 0) { throw 'Native collector verification failed.' }
 $gui = [Kisib.GuiVerification]::Run($Project, $resultDirectory)
 if ($gui -ne 0) { throw 'Native GUI smoke verification failed.' }
 $binary = Join-Path $resultDirectory 'kisib.dub-sar.exe'
-& $compiler /nologo /target:winexe /platform:anycpu /optimize+ /warn:4 "/win32manifest:$(Join-Path $Project 'app.manifest')" "/out:$binary" @references @sources
+& $compiler /nologo /target:winexe /platform:anycpu /optimize+ /warn:4 "/win32manifest:$(Join-Path $Project 'app.manifest')" "/resource:$(Join-Path $Project 'assets\seals.pem'),Kisib.seals.pem" "/out:$binary" @references @sources
 if ($LASTEXITCODE -ne 0) { throw 'Application executable compilation failed.' }
 $exeProcess = Start-Process -FilePath $binary -PassThru
 try {

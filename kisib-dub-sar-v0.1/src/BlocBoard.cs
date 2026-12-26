@@ -130,7 +130,7 @@ namespace Kisib
                 int roots = 0, inters = 0, guarded = 0;
                 foreach (CertificateRecord c in adding)
                 {
-                    if (TrustCategories.ProtectedBy(c) != null) { guarded++; continue; }
+                    if (TrustCategories.ProtectedBy(c, snapshot) != null) { guarded++; continue; }
                     if (c.Subject == c.Issuer) roots++; else inters++;
                 }
                 int countriesHit = 0;
@@ -141,7 +141,7 @@ namespace Kisib
                     CountryRow row; groups.CountryRows.TryGetValue(iso, out row);
                     List<CertificateRecord> members = country.Members.Select(id => snapshot.Certificates[id]).ToList();
                     List<CertificateRecord> hits = members.Where(c => chosen.Contains(c.Identity) && !groups.Blocked.Contains(c.Identity)).ToList();
-                    int prot = hits.Count(c => TrustCategories.ProtectedBy(c) != null);
+                    int prot = hits.Count(c => TrustCategories.ProtectedBy(c, snapshot) != null);
                     if (hits.Count > 0) countriesHit++;
                     if (onlyHits.Checked && hits.Count == 0) continue;
                     HashSet<string> keys = new HashSet<string>(members.Where(c => c.SpkiSha256 != null).Select(c => c.SpkiSha256), StringComparer.Ordinal);

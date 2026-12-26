@@ -258,25 +258,112 @@ namespace Kisib
             lock (gate) cache = null;
         }
 
-        // A protected certificate is a root named in an enabled category, or a CA issued directly by one.
+        // Roots Windows and ordinary HTTPS need even when a bloc is kept blocked. Used when seals.pem is not
+        // loaded (a local Build.cmd / Start.cmd compile) so protection does not depend on the embedded resource.
+        internal static readonly string[] PinnedRootNames =
+        {
+            "Microsoft Root Authority", "Microsoft Root Certificate Authority", "Microsoft Root Certificate Authority 2010",
+            "Microsoft Root Certificate Authority 2011", "Microsoft Authenticode(tm) Root Authority",
+            "Microsoft ECC Product Root Certificate Authority 2018", "Microsoft ECC TS Root Certificate Authority 2018",
+            "Microsoft Time Stamp Root Certificate Authority 2014", "Microsoft RSA Root Certificate Authority 2017",
+            "Microsoft ECC Root Certificate Authority 2017", "Microsoft Identity Verification Root Certificate Authority 2020",
+            "Thawte Timestamping CA", "Symantec Enterprise Mobile Root for Microsoft",
+            "VeriSign Class 3 Public Primary Certification Authority - G5", "VeriSign Universal Root Certification Authority",
+            "DigiCert Assured ID Root CA", "DigiCert Trusted Root G4", "DigiCert Global Root G2", "DigiCert Global Root CA",
+            "DigiCert Global Root G3", "Baltimore CyberTrust Root", "ISRG Root X1", "ISRG Root X2",
+            "USERTrust RSA Certification Authority", "GlobalSign Root CA", "GlobalSign Root CA - R3", "GlobalSign",
+            "GTS Root R1", "GTS Root R2", "GTS Root R3", "GTS Root R4"
+        };
+
+        // Set during a scan so protection can walk the chain, not only the certificate in front of it.
+        internal static Snapshot ProtectionSnapshot;
+
+        // A protected certificate is a root named in an enabled category, a pinned Windows/HTTPS root, a Microsoft CA,
+        // or any CA whose chain ends at one of those. Bloc rules skip them so Windows and ordinary HTTPS keep working.
         internal static string ProtectedBy(CertificateRecord c)
         {
-            if (c == null) return null;
-            foreach (TrustCategory cat in Read().Where(x => x.Enabled))
-                if (cat.Roots.Any(r => String.Equals(r, c.SubjectCn, StringComparison.OrdinalIgnoreCase) ||
-                    (c.Subject != c.Issuer && String.Equals(r, c.IssuerCn, StringComparison.OrdinalIgnoreCase))))
-                    return cat.Name;
-            // Windows' own roots (the seals kisib carries for Windows and Microsoft) and Microsoft's own CAs: a bloc rule
-            // must never take these away, or Windows can't check its own files, updates and time stamps.
-            TrustCategory essentials = Read().FirstOrDefault(x => x.Name.StartsWith("Windows essentials", StringComparison.OrdinalIgnoreCase));
-            if (essentials == null || essentials.Enabled)
+            return ProtectedBy(c, ProtectionSnapshot, 0);
+        }
+
+        internal static string ProtectedBy(CertificateRecord c, Snapshot snapshot)
+        {
+            return ProtectedBy(c, snapshot ?? ProtectionSnapshot, 0);
+        }
+
+        private static string ProtectedBy(CertificateRecord c, Snapshot snapshot, int depth)
+        {
+            if (c == null || depth > 8) return null;
+            if (c.Sha1 != null)
             {
-                Seal seal = c.Sha1 == null ? null : Seals.BySha1(c.Sha1);
-                if (seal != null && (seal.Set == "windows" || seal.Set == "microsoft")) return "Windows essentials";
-                if ((c.SubjectOrganization ?? "").IndexOf("Microsoft Corporation", StringComparison.OrdinalIgnoreCase) >= 0 &&
-                    (c.IssuerOrganization ?? "").IndexOf("Microsoft Corporation", StringComparison.OrdinalIgnoreCase) >= 0) return "Windows essentials";
+                try { if (LiftGuard.WindowsUntrusted().Contains(c.Sha1)) return null; } catch (Exception) { }
+            }
+            string direct = DirectProtected(c);
+            if (direct != null) return direct;
+            if (snapshot != null && snapshot.Paths != null && c.Identity != null)
+            {
+                List<string> keys;
+                if (snapshot.Paths.IssuerKeys.TryGetValue(c.Identity, out keys))
+                    foreach (string key in keys)
+                    {
+                        List<CertificateRecord> issuers;
+                        if (!snapshot.Paths.ByKey.TryGetValue(key, out issuers)) continue;
+                        foreach (CertificateRecord issuer in issuers)
+                        {
+                            if (issuer == null || issuer.Identity == c.Identity) continue;
+                            string up = ProtectedBy(issuer, snapshot, depth + 1);
+                            if (up != null) return up;
+                        }
+                    }
+            }
+            // One hop by issuer name when the chain map is not built yet.
+            if (c.Subject != c.Issuer && !String.IsNullOrEmpty(c.IssuerCn))
+            {
+                foreach (TrustCategory cat in Read().Where(x => x.Enabled))
+                    if (cat.Roots.Any(r => String.Equals(r, c.IssuerCn, StringComparison.OrdinalIgnoreCase))) return cat.Name;
+                if (EssentialsOn() && IsPinnedRootName(c.IssuerCn)) return "Windows essentials";
             }
             return null;
+        }
+
+        private static string DirectProtected(CertificateRecord c)
+        {
+            foreach (TrustCategory cat in Read().Where(x => x.Enabled))
+                if (cat.Roots.Any(r => String.Equals(r, c.SubjectCn, StringComparison.OrdinalIgnoreCase)))
+                    return cat.Name;
+            if (!EssentialsOn()) return null;
+            if (c.Sha1 != null)
+            {
+                Seal seal = Seals.BySha1(c.Sha1);
+                if (seal != null) return "Windows essentials";
+            }
+            if (c.Subject == c.Issuer && IsPinnedRootName(c.SubjectCn)) return "Windows essentials";
+            if (LooksMicrosoft(c.Subject) || LooksMicrosoft(c.SubjectOrganization) || LooksMicrosoft(c.SubjectCn))
+                if (c.Subject == c.Issuer || LooksMicrosoft(c.Issuer) || LooksMicrosoft(c.IssuerOrganization) || LooksMicrosoft(c.IssuerCn))
+                    return "Windows essentials";
+            return null;
+        }
+
+        private static bool EssentialsOn()
+        {
+            TrustCategory essentials = Read().FirstOrDefault(x => x.Name.StartsWith("Windows essentials", StringComparison.OrdinalIgnoreCase));
+            return essentials == null || essentials.Enabled;
+        }
+
+        internal static bool IsPinnedRootName(string name)
+        {
+            if (String.IsNullOrEmpty(name)) return false;
+            for (int i = 0; i < PinnedRootNames.Length; i++)
+                if (String.Equals(PinnedRootNames[i], name, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        internal static bool LooksMicrosoft(string text)
+        {
+            if (String.IsNullOrEmpty(text)) return false;
+            return text.IndexOf("Microsoft", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                text.IndexOf("O=MSFT", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                text.IndexOf("OU=MSFT", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                text.IndexOf("DC=microsoft", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         internal static string CategoryOf(Denial d)

@@ -244,7 +244,7 @@ namespace Kisib
                         catch (Exception ex) { DrawFailed(ex); }
                         finally { FinishScan(); }
                         if (rules.Healed != null) Say(rules.Healed);
-                        if (rules.Added > 0 || rules.Removed > 0) StartScan(true);
+                        if (rules.Added > 0 || rules.Removed > 0 || rules.Restored > 0 || rules.Healed != null) StartScan(true);
                         else if (drawn) try { KeepReachable(false); } catch (Exception ex) { CrashLog.Write("keep Claude reachable", ex); }
                     });
                 }
@@ -306,6 +306,7 @@ namespace Kisib
             foreach (TreeNode oldRoot in tree.Nodes) CollectExpanded(oldRoot, expanded);
             foreach (TreeNode oldRoot in groupTree.Nodes) CollectExpanded(oldRoot, expanded);
             snapshot = result;
+            TrustCategories.ProtectionSnapshot = result;
             if (history == null || history.FailedWrites > 0) sessionLog.AddRange(result.Log);
             tree.BeginUpdate();
             TreeNode root;
