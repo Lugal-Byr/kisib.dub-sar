@@ -20,21 +20,24 @@ namespace Kisib
             block.MenuItems.Add(new MenuItem("Block selected &certificate...", delegate { BlockSelectedCertificate(); }));
             block.MenuItems.Add(new MenuItem("Block by &bloc and continent...", delegate { OpenBlocBoard(); }, Shortcut.CtrlB));
             block.MenuItems.Add(new MenuItem("-"));
-            block.MenuItems.Add(new MenuItem("&Undo last block", delegate { UndoLastBlock(); }));
+            block.MenuItems.Add(new MenuItem("&Undo last change", delegate { UndoLastBlock(); }));
             block.MenuItems.Add(new MenuItem("U&nblock selected certificate", delegate { UnblockSelectedCertificate(); }));
+            block.MenuItems.Add(new MenuItem("&Restore / Heal Windows and HTTPS roots", delegate { RestoreHeal(); }));
             block.MenuItems.Add(new MenuItem("-"));
             block.MenuItems.Add(new MenuItem("Block &history", delegate { ShowBlockHistory(); }));
             InitializeRules(block);
             menu.MenuItems.Add(menu.MenuItems.Count - 1, block);
-            Button blockGroup = new Button { Text = "Block group...", AutoSize = true };
-            Button blockCert = new Button { Text = "Block certificate...", AutoSize = true };
-            Button undo = new Button { Text = "Undo last block", AutoSize = true };
-            blockGroup.Click += delegate { BlockSelectedGroup(); };
-            blockCert.Click += delegate { BlockSelectedCertificate(); };
-            undo.Click += delegate { UndoLastBlock(); };
-            Button blocs = new Button { Text = "Blocs...", AutoSize = true };
+            Button blocs = new Button { Text = "Block by bloc...", AutoSize = true };
+            Button blockCert = new Button { Text = "Block selected", AutoSize = true };
+            Button unblock = new Button { Text = "Unblock selected", AutoSize = true };
+            undoButton.Text = "Undo last change"; undoButton.AutoSize = true;
+            healButton.Text = "Restore / Heal"; healButton.AutoSize = true;
             blocs.Click += delegate { OpenBlocBoard(); };
-            toolbar.Controls.AddRange(new Control[] { blocs, blockGroup, blockCert, undo });
+            blockCert.Click += delegate { BlockSelectedCertificate(); };
+            unblock.Click += delegate { UnblockSelectedCertificate(); };
+            undoButton.Click += delegate { UndoLastBlock(); };
+            healButton.Click += delegate { RestoreHeal(); };
+            toolbar.Controls.AddRange(new Control[] { blocs, blockCert, unblock, undoButton, healButton });
             EmojiText.AttachTo(groupTree);
             groupTree.NodeMouseDoubleClick += delegate(object sender, TreeNodeMouseClickEventArgs e)
             { string tag = e.Node.Tag as string; if (tag == "groups:board" || tag == "groups:Blocs" || tag == "groups:Continents") OpenBlocBoard(); };
@@ -176,11 +179,12 @@ namespace Kisib
                     go.Text = add == 0 ? "Nothing to block" : "Block " + add + " certificate" + (add == 1 ? "" : "s");
                     go.Enabled = add > 0 || keep.Checked;
                     if (add == 0 && keep.Checked) go.Text = "Save rule";
-                    info.Text = add + " will be added to " + (machine.Checked ? "LOCAL_MACHINE" : "CURRENT_USER") + "\\Disallowed (" + roots + " of them are trusted roots); " +
-                        (plan.Count - add) + " already blocked. Certificates sharing a key with a chosen one are included.\r\n" +
-                        "Nothing is deleted from Root or CA, so a Windows root update cannot bring them back: Disallowed wins.\r\n" +
-                        "Windows, Edge and apps using Windows certificate checks stop trusting them. Chrome and Firefox keep their own root stores [to test].\r\n" +
-                        "Undo: Block > Undo last block, or Unblock on the bloc tile. Every change is written to " + BlockEngine.LogPath;
+                    int skippedProtected = grid.Items.Cast<ListViewItem>().Count(row => row.Text.StartsWith("SKIP: protected", StringComparison.Ordinal));
+                    int skippedNever = grid.Items.Cast<ListViewItem>().Count(row => row.Text.StartsWith("SKIP: on your never-block", StringComparison.Ordinal));
+                    info.Text = "Dry-run preview: " + add + " certificate" + (add == 1 ? "" : "s") + " would be blocked (" + roots + " trusted root" + (roots == 1 ? "" : "s") + "). " +
+                        skippedProtected + " protected Windows / HTTPS essential" + (skippedProtected == 1 ? "" : "s") + " skipped. " +
+                        skippedNever + " on the never-block list skipped. " + (plan.Count - add) + " already blocked.\r\n" +
+                        "Nothing is deleted. Undo last change puts this batch back. Certificates sharing a key with a chosen one are included.";
                     string whatIfLine;
                     whatIf = RerouteWhatIf(plan.Where(i => !i.AlreadyBlocked).Select(i => i.Certificate), out whatIfLine);
                     if (whatIfLine.Length > 0) info.Text += "\r\n" + whatIfLine;
@@ -216,16 +220,37 @@ namespace Kisib
         private void UndoLastBlock()
         {
             string batch = BlockEngine.LastBatch();
-            if (batch == null) { ShowText("Undo last block", "No block made by kisib is on record."); return; }
+            if (batch == null) { Say("Nothing to undo: no block made by kisib is on record."); return; }
             List<BlockLogRow> rows = BlockEngine.ReadLog().Where(r => r.Batch == batch && r.Action == "block" && r.Result == "added").ToList();
+            if (rows.Count == 0) { Say("Nothing to undo: the last batch has no added certificates."); return; }
             X509Location scope = (X509Location)Enum.Parse(typeof(X509Location), rows[0].Scope);
-            if (scope == X509Location.LocalMachine && !BlockEngine.IsElevated()) { ShowText("Undo last block", "That block was made for the whole PC. Run kisib as administrator to undo it."); return; }
-            if (MessageBox.Show(this, "Remove " + rows.Count + " certificates that kisib added to " + rows[0].Scope + "\\Disallowed in batch " + batch + " (" + rows[0].Group + ")?",
-                "Undo last block", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            if (scope == X509Location.LocalMachine && !BlockEngine.IsElevated()) { Say("That block was made for the whole PC. Run kisib as administrator to undo it."); return; }
             List<BlockLogRow> result;
             try { result = BlockEngine.Unblock(rows.Select(r => r.Sha256), scope, "undo " + batch); }
-            catch (Exception ex) { ShowText("Undo failed", ex.GetType().Name + ": " + ex.Message); return; }
-            ShowText("Undo result", Report(result)); StartScan();
+            catch (Exception ex) { Say("Undo failed: " + ex.Message); return; }
+            int removed = result.Count(r => r.Result == "removed");
+            Say("Undid last change: " + removed + " certificate" + (removed == 1 ? "" : "s") + " unblocked (" + rows[0].Group + ").");
+            StartScan();
+        }
+
+        private void RestoreHeal()
+        {
+            if (snapshot == null) { Say("Wait for the scan to finish, then Restore / Heal."); return; }
+            List<string> parts = new List<string>();
+            List<CertificateRecord> caught = RuleRunner.CaughtProtected(snapshot);
+            int removed = 0;
+            if (caught.Count > 0)
+            {
+                foreach (X509Location scope in Elevation.IsElevated ? new X509Location[] { X509Location.CurrentUser, X509Location.LocalMachine } : new X509Location[] { X509Location.CurrentUser })
+                    try { removed += BlockEngine.UnblockAny(caught, scope, "Restore / Heal: Windows and HTTPS essentials").Count(r => r.Result == "removed"); }
+                    catch (Exception ex) { parts.Add(ex.Message); }
+            }
+            if (removed > 0) parts.Add("Unblocked " + removed + " Windows / HTTPS essential" + (removed == 1 ? "" : "s") + ".");
+            try { parts.Add(RunRepair("essentials")); } catch (Exception ex) { parts.Add("Windows essentials: " + ex.Message); }
+            try { parts.Add(RunRepair("online")); } catch (Exception ex) { parts.Add("Get online: " + ex.Message); }
+            if (parts.Count == 0) parts.Add("Nothing to heal: Windows and HTTPS roots already look fine.");
+            Say(String.Join(" ", parts.Where(p => p != null && p.Length > 0).ToArray()));
+            StartScan();
         }
 
         private void UnblockSelectedCertificate()

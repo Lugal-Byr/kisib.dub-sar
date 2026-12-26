@@ -16,10 +16,13 @@ Every returned physical store has its own count, including zero.
 A grey “not present” item is a Microsoft documentation reference, not an observed store.
 Failed/incomplete enumeration stays unknown and reports the source error.
 
-Columns: Subject CN, Issuer CN, C=, found in (physical stores), not-before,
-not-after, SHA-1, SHA-256. Names use CN then O; full DNs stay in Details.
-C= is the certificate's own declaration, not an owner or affiliation finding.
+Columns: Name, Issuer, Country, Status, Why blocked, Expires, Tags.
+Names use CN then O; full DNs stay in Details. Why blocked says which bloc
+rule, country, or manual pick caught a certificate.
+Country is the certificate's own declaration, not an owner finding.
 Find filters rows while keeping every native branch and count.
+The toolbar keeps daily actions: Refresh, Block by bloc, Block / Unblock
+selected, Undo last change, Restore / Heal, Allow. Rare tools sit under Advanced.
 GROUPS AND BLOCKING
 The Groups tab sorts every certificate six ways:
   Blocs       👑 monarchy  🏛️ EU  🧱 BRIC (Brazil, Russia, India, China and the
@@ -31,18 +34,18 @@ The Groups tab sorts every certificate six ways:
   Status      blocked by kisib, blocked before kisib, not on this PC, expired,
               weak, incident (published compromised keys).
   My tags     yours only, kept in PORTABLE BACKUP LISTS, never in the public repo.
-Block > Block by bloc and continent (Ctrl+B, or the Blocs... button): every
+Block > Block by bloc and continent (Ctrl+B, or Block by bloc...): every
 tile shows how things stand: "kept blocked" (a rule keeps it blocked),
 "partly blocked" or "not blocked". Click tiles to pick them; the grid shows
-every country they catch: owners, roots, intermediates, blocked now, what this
-block adds, cross-signs that get rerouted or cut off, and why. Preview block
-shows the exact list; Block + keep blocked also saves rules so new matches get
-blocked too. Unblock picked (or right-click a tile > Unblock) lifts what kisib
-blocked for that bloc and drops its rule in one go; certificates that are also
-in another bloc you keep blocked stay blocked.
+every country they catch. Preview (dry run) shows how many roots and
+certificates the pick would hit, and which protected Windows / HTTPS
+essentials are skipped. Block + keep blocked also saves rules so new matches
+get blocked too. Unblock picked (or right-click a tile > Unblock) lifts what
+kisib blocked for that bloc and drops its rule in one go.
 Blocked certificates go into Windows' Disallowed store (this user; whole PC
-when kisib runs as administrator). Nothing is deleted. Undo last block puts
-it back. Block > Block history shows every change.
+when kisib runs as administrator). Nothing is deleted. Undo last change puts
+the last batch back. Restore / Heal puts Windows and HTTPS essentials back
+if a bloc rule caught them. Block > Block history shows every change.
 Unblocking by hand always wins: an unblocked certificate (and every one
 sharing its key) goes on the never-block list, so a bloc rule can't put it
 back. Tools > Never block list shows them and takes them off again.

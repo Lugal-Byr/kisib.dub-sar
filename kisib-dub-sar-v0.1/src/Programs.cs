@@ -105,8 +105,6 @@ $rows | ConvertTo-Csv -NoTypeInformation | Out-File -Encoding UTF8 -FilePath $en
         private void InitializePrograms(MenuItem watch, FlowLayoutPanel toolbar)
         {
             watch.MenuItems.Add(new MenuItem("&Programs (who listens, who signed it)", delegate { ShowPrograms(); }, Shortcut.CtrlP));
-            Button b = new Button { Text = "Programs", AutoSize = true }; b.Click += delegate { ShowPrograms(); };
-            toolbar.Controls.Add(b);
         }
 
         private void Assess(ProgramInfo p)

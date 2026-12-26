@@ -18,14 +18,14 @@ namespace Kisib
         private readonly MenuItem archiveToggle = new MenuItem("Archive public certificates [to test]");
         private readonly MenuItem autoScanToggle = new MenuItem("Rescan when Windows changes a certificate store");
         private readonly MenuItem syscallToggle = new MenuItem("Syscall capture [to test]");
+        private readonly MenuItem optionalFeaturesMenu = new MenuItem("Optional &features");
 
         private static MenuItem viewMenu(MainMenu menu)
         { return menu.MenuItems.Cast<MenuItem>().First(item => item.Text == "&View"); }
 
         private void InitializeScreenOneOptions(MenuItem view)
         {
-            MenuItem options = new MenuItem("Optional &features");
-            options.MenuItems.AddRange(new MenuItem[] { journalToggle, archiveToggle, autoScanToggle, syscallToggle });
+            optionalFeaturesMenu.MenuItems.AddRange(new MenuItem[] { journalToggle, archiveToggle, autoScanToggle, syscallToggle });
             // The old test recorders (journal, archive, syscall capture) stay out of the menu; rescan-on-change is on the Tools page.
             archiveToggle.Enabled = false; syscallToggle.Enabled = false;
             journalToggle.Click += delegate { ChangeRecording(false); };
@@ -60,9 +60,11 @@ namespace Kisib
         private bool MatchesFind(CertificateRecord certificate)
         {
             string query = findIssuer.Text.Trim();
-            return query.Length == 0 || new string[] { certificate.Subject, certificate.Issuer, certificate.SubjectShortName,
+            if (query.Length == 0) return true;
+            string why = WhyBlockedShort(certificate);
+            return new string[] { certificate.Subject, certificate.Issuer, certificate.SubjectShortName,
                 certificate.IssuerShortName, certificate.SubjectCountry, certificate.IssuerCountry,
-                certificate.FoundInText, certificate.Sha1, certificate.Sha256, certificate.SpkiSha256 }.Any(value =>
+                certificate.FoundInText, certificate.Sha1, certificate.Sha256, certificate.SpkiSha256, why, StatusOf(certificate) }.Any(value =>
                     value != null && value.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0);
         }
 

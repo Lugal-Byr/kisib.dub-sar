@@ -318,9 +318,6 @@ namespace Kisib
             tools.MenuItems.Add("-");
             tools.MenuItems.Add(new MenuItem("&Reroute check (cross-signs: leaks and other ways in)...", delegate { ShowReroute(); }, Shortcut.CtrlR));
             tools.MenuItems.Add(new MenuItem("Routes kisib &installed...", delegate { ShowRoutes(); }));
-            Button button = new Button { Text = "Reroute check", AutoSize = true };
-            button.Click += delegate { ShowReroute(); };
-            toolbar.Controls.Add(button);
             Shown += delegate
             {
                 string skipped;

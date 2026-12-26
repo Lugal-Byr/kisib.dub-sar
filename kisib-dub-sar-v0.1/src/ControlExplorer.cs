@@ -19,12 +19,10 @@ namespace Kisib
         {
             // The existing syscall sink is dormant until the explicit optional switch is enabled.
             activity = new ActivityMonitor(history); syscalls = new SyscallTrace(history, activity.Publish);
-            TableLayoutPanel find = new TableLayoutPanel { Dock = DockStyle.Top, Height = 61, ColumnCount = 2, RowCount = 2, Padding = new Padding(4) };
-            find.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 45)); find.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            Label title = new Label { Text = "Certificate explorer", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
-            find.Controls.Add(title, 0, 0); find.SetColumnSpan(title, 2);
-            find.Controls.Add(new Label { Text = "Find", AutoSize = true }, 0, 1);
-            findIssuer.Dock = DockStyle.Fill; find.Controls.Add(findIssuer, 1, 1);
+            TableLayoutPanel find = new TableLayoutPanel { Dock = DockStyle.Top, Height = 32, ColumnCount = 2, RowCount = 1, Padding = new Padding(4, 4, 4, 2) };
+            find.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); find.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            find.Controls.Add(new Label { Text = "Find", AutoSize = true, TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
+            findIssuer.Dock = DockStyle.Fill; find.Controls.Add(findIssuer, 1, 0);
             findIssuer.AccessibleName = "Find certificates without changing store paths";
             outer.Panel1.Controls.Add(find);
             findIssuer.TextChanged += delegate { RefreshFindResults(); };

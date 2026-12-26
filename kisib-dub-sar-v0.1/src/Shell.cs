@@ -83,7 +83,8 @@ namespace Kisib
             tools.MenuItems.Add("-");
             tools.MenuItems.Add(new MenuItem("&Never block list (allowed, unblocked by hand, repaired)...", delegate { ShowAllowed(); }));
             tools.MenuItems.Add(new MenuItem("R&ules (groups kept blocked)...", delegate { ShowRules(); }));
-            tools.MenuItems.Add(new MenuItem("Un&do last block", delegate { UndoLastBlock(); }));
+            tools.MenuItems.Add(new MenuItem("Un&do last change", delegate { UndoLastBlock(); }));
+            tools.MenuItems.Add(new MenuItem("&Restore / Heal Windows and HTTPS roots", delegate { RestoreHeal(); }));
             MenuItem quietItem = new MenuItem("&Quiet mode (log refusals, no pop-ups)", delegate { ToggleQuiet(); });
             tools.MenuItems.Add(quietItem);
             tools.MenuItems.Add("-");
