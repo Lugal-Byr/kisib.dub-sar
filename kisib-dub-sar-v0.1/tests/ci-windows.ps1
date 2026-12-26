@@ -17,7 +17,7 @@ $references = @('/reference:System.dll','/reference:System.Core.dll','/reference
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $Project 'src') -Filter '*.cs' | Select-Object -ExpandProperty FullName)
 $tests = @(Get-ChildItem -LiteralPath (Join-Path $Project 'tests') -Filter '*.cs' | Select-Object -ExpandProperty FullName)
 $testAssembly = Join-Path $resultDirectory 'Kisib.Verification.dll'
-& $compiler /nologo /target:library /platform:anycpu /warn:4 "/out:$testAssembly" @references @sources @tests 2>&1 | Tee-Object -FilePath (Join-Path $resultDirectory 'compilation.txt')
+& $compiler /nologo /target:library /platform:anycpu /warn:4 "/resource:$(Join-Path $Project 'assets\seals.pem'),Kisib.seals.pem" "/out:$testAssembly" @references @sources @tests 2>&1 | Tee-Object -FilePath (Join-Path $resultDirectory 'compilation.txt')
 if ($LASTEXITCODE -ne 0) { throw 'C# verification compilation failed.' }
 Add-Type -Path $testAssembly
 $result = [Kisib.Verification]::Run($Project)
@@ -29,22 +29,49 @@ if ($nativeActivity -ne 0) { throw 'Native collector verification failed.' }
 $gui = [Kisib.GuiVerification]::Run($Project, $resultDirectory)
 if ($gui -ne 0) { throw 'Native GUI smoke verification failed.' }
 $binary = Join-Path $resultDirectory 'kisib.dub-sar.exe'
-& $compiler /nologo /target:winexe /platform:anycpu /optimize+ /warn:4 "/win32manifest:$(Join-Path $Project 'app.manifest')" "/out:$binary" @references @sources
+& $compiler /nologo /target:winexe /platform:anycpu /optimize+ /warn:4 "/win32manifest:$(Join-Path $Project 'app.manifest')" "/resource:$(Join-Path $Project 'assets\seals.pem'),Kisib.seals.pem" "/out:$binary" @references @sources
 if ($LASTEXITCODE -ne 0) { throw 'Application executable compilation failed.' }
+# Tray-only kisib sets ShowInTaskbar = false, so Process.MainWindowHandle stays 0 even while the window is open.
+Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class KisibWindows {
+  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lp);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  public static string FindTitle(int pid) {
+    string found = null;
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (p != (uint)pid || !IsWindowVisible(h)) return true;
+      StringBuilder sb = new StringBuilder(512);
+      GetWindowText(h, sb, sb.Capacity);
+      string t = sb.ToString();
+      if (t.StartsWith("kisib.dub-sar", StringComparison.OrdinalIgnoreCase)) { found = t; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+'@
 $exeProcess = Start-Process -FilePath $binary -PassThru
 try {
   $windowClock = [Diagnostics.Stopwatch]::StartNew()
+  $title = $null
   do {
     Start-Sleep -Milliseconds 100
     $exeProcess.Refresh()
     if ($exeProcess.HasExited) { throw 'Compiled executable exited before its native window opened.' }
-  } until ($exeProcess.MainWindowHandle -ne 0 -or $windowClock.Elapsed.TotalSeconds -gt 20)
-  if ($exeProcess.MainWindowHandle -eq 0 -or $exeProcess.MainWindowTitle -notlike 'kisib.dub-sar v0.1*') { throw 'Compiled executable native window was not observed.' }
-  Write-Host 'PASS executable: compiled EXE opens its actual native Explorer window.'
-  if (-not $exeProcess.CloseMainWindow()) { throw 'Compiled executable refused its own window-close request.' }
-  if (-not $exeProcess.WaitForExit(20000)) { throw 'Compiled executable did not exit after closing its window.' }
-  if ($exeProcess.ExitCode -ne 0) { throw 'Compiled executable exited with a failure code.' }
-  Write-Host 'PASS executable: normal window close exits successfully.'
+    $title = [KisibWindows]::FindTitle($exeProcess.Id)
+  } until ($title -or $windowClock.Elapsed.TotalSeconds -gt 20)
+  if (-not $title) { throw 'Compiled executable native window was not observed.' }
+  Write-Host "PASS executable: compiled EXE opens its actual native Explorer window ($title)."
+  $exeProcess.Refresh()
+  if ($exeProcess.HasExited) { throw 'Compiled executable exited after its window opened.' }
+  Write-Host 'PASS executable: tray-only kisib stays running after the window opens.'
 } finally {
   $exeProcess.Refresh()
   if (-not $exeProcess.HasExited) { $exeProcess.Kill(); $exeProcess.WaitForExit(5000) | Out-Null }

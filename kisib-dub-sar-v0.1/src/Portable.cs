@@ -237,7 +237,16 @@ namespace Kisib
                             if (lifted.Contains(r[1]) || allowed.Contains(r[1]) || store.Has(r[1])) continue;
                             try
                             {
-                                if (store.Add(Convert.FromBase64String(r[4])))
+                                byte[] der = Convert.FromBase64String(r[4]);
+                                CertificateRecord rec = CertificateRecord.FromDer(der);
+                                bool windowsDistrusts = rec.Sha1 != null && LiftGuard.WindowsUntrusted().Contains(rec.Sha1);
+                                // A bloc rule must not put Windows / HTTPS roots back after healing took them out.
+                                if (!windowsDistrusts && TrustCategories.ProtectedBy(rec) != null)
+                                {
+                                    BlockedCertificates.Remove(scope, r[1]);
+                                    continue;
+                                }
+                                if (store.Add(der))
                                 {
                                     restored++;
                                     notes.Add(new BlockLogRow { Time = DateTime.UtcNow.ToString("o"), Batch = "re-apply-" + DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'"), Action = "re-apply",

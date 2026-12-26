@@ -147,7 +147,7 @@ namespace Kisib
     internal sealed class RuleOutcome
     {
         internal string Status = "";
-        internal int Added, Lightened, Removed;
+        internal int Added, Lightened, Removed, Restored;
         internal string Healed;
         internal readonly List<string> Log = new List<string>();
     }
@@ -159,15 +159,17 @@ namespace Kisib
         internal static RuleOutcome Apply(Snapshot result)
         {
             RuleOutcome o = new RuleOutcome();
+            TrustCategories.ProtectionSnapshot = result;
             // Lighter: kisib's own entries under a blocked root are dead weight; take them back out.
             try { o.Removed = LightBlock.Lighten(result, o); } catch (Exception ex) { o.Log.Add(DateTime.UtcNow.ToString("o") + "\tLighter failed\t" + ex.Message); }
-            // Windows essentials a bloc rule caught before they were protected come back out.
+            // Windows essentials and HTTPS roots a bloc rule caught before they were protected come back out.
             try { o.Removed += HealEssentials(result, o); } catch (Exception ex) { o.Log.Add(DateTime.UtcNow.ToString("o") + " Essentials check failed " + ex.Message); }
+            try { RestoreMissingSeals(result, o); } catch (Exception ex) { o.Log.Add(DateTime.UtcNow.ToString("o") + " Seal restore failed " + ex.Message); }
             List<BlockRule> rules;
             try { rules = BlockRules.Read(); }
             catch (Exception ex) { o.Status = "Rules unreadable: " + ex.Message; return o; }
             GroupsRoot groups = result.Groups;
-            if (rules.Count == 0 || groups == null || groups.Error != null) { if (o.Removed > 0) o.Status = "Lighter: took out " + o.Removed + " extra Untrusted Certificates entries (already dead under a blocked root)"; return o; }
+            if (rules.Count == 0 || groups == null || groups.Error != null) { if (o.Removed > 0 || o.Restored > 0 || o.Healed != null) o.Status = o.Healed ?? ("Lighter: took out " + o.Removed + " extra Untrusted Certificates entries (already dead under a blocked root)"); return o; }
             bool elevated = Elevation.IsElevated;
             AllowedSet allowed = AllowedList.Load();
             int skipped = 0, failed = 0, protectedSkipped = 0;
@@ -186,7 +188,8 @@ namespace Kisib
                     foreach (BlockItem i in BlockEngine.Plan(result, group.Members.Select(id => result.Certificates[id]), delegate { return "rule: " + label; }, scope))
                     {
                         if (i.AlreadyBlocked || plan.ContainsKey(i.Certificate.Identity)) continue;
-                        if (TrustCategories.ProtectedBy(i.Certificate) != null || allowed.Covers(i.Certificate)) { protectedSkipped++; continue; }
+                        bool windowsDistrusts = i.Certificate.Sha1 != null && LiftGuard.WindowsUntrusted().Contains(i.Certificate.Sha1);
+                        if ((!windowsDistrusts && TrustCategories.ProtectedBy(i.Certificate, result) != null) || allowed.Covers(i.Certificate)) { protectedSkipped++; continue; }
                         plan.Add(i.Certificate.Identity, i);
                         if (!labels.Contains(label)) labels.Add(label);
                     }
@@ -216,25 +219,60 @@ namespace Kisib
             return o;
         }
 
-        // Only kisib's own pinned Windows/Microsoft seals, or essentials this kisib blocked itself; never anything
-        // Microsoft's untrusted list names (old fraudulent "Microsoft" certificates stay blocked).
-        private static int HealEssentials(Snapshot result, RuleOutcome o)
+        // Certificates Windows or ordinary HTTPS need, that a bloc rule (or an older copy of kisib) put in Disallowed.
+        // Never one Microsoft's untrusted list names: old fraudulent "Microsoft" certificates stay blocked.
+        internal static List<CertificateRecord> CaughtProtected(Snapshot result)
         {
             HashSet<string> microsoftUntrusted = LiftGuard.WindowsUntrusted();
-            List<CertificateRecord> caught = result.Blocked.Select(id => result.Certificates[id]).Where(c =>
-            {
-                if (c.Sha1 == null || microsoftUntrusted.Contains(c.Sha1) || TrustCategories.ProtectedBy(c) != "Windows essentials") return false;
-                Seal seal = Seals.BySha1(c.Sha1);
-                return (seal != null && (seal.Set == "windows" || seal.Set == "microsoft")) || result.KisibBlockedSha1.Contains(c.Sha1);
-            }).ToList();
+            return result.Blocked.Select(id => result.Certificates[id]).Where(c =>
+                c != null && c.Sha1 != null && !microsoftUntrusted.Contains(c.Sha1) && TrustCategories.ProtectedBy(c, result) != null).ToList();
+        }
+
+        private static int HealEssentials(Snapshot result, RuleOutcome o)
+        {
+            List<CertificateRecord> caught = CaughtProtected(result);
             if (caught.Count == 0) return 0;
             int removed = 0;
             foreach (X509Location scope in Elevation.IsElevated ? new X509Location[] { X509Location.CurrentUser, X509Location.LocalMachine } : new X509Location[] { X509Location.CurrentUser })
                 removed += BlockEngine.UnblockAny(caught, scope, "Windows essentials: never kept blocked by a bloc rule").Count(r => r.Result == "removed");
             if (removed > 0)
-                o.Healed = "Unblocked " + removed + " Windows essentials a bloc rule had caught (" + String.Join(", ", caught.Select(c => c.SubjectShortName).Distinct().Take(6).ToArray()) +
-                    (caught.Count > 6 ? "..." : "") + "): Windows needs them to check its own files, updates and time stamps." + (Elevation.IsElevated ? "" : " Run kisib as administrator to clear the whole-PC ones too.");
+                o.Healed = "Unblocked " + removed + " certificates Windows or ordinary HTTPS needs (" + String.Join(", ", caught.Select(c => c.SubjectShortName).Distinct().Take(6).ToArray()) +
+                    (caught.Count > 6 ? "..." : "") + "): a bloc rule had put them in Untrusted Certificates." + (Elevation.IsElevated ? "" : " Run kisib as administrator to clear the whole-PC ones too.");
             return removed;
+        }
+
+        // Pinned roots Windows ships with or needs to get online, missing from Trusted Root. Disallowed is left alone
+        // here: HealEssentials already lifts protected ones. Needs administrator, same as Windows' own Root store.
+        private static void RestoreMissingSeals(Snapshot result, RuleOutcome o)
+        {
+            if (!Elevation.IsElevated || Storage.Setting("auto roots off")) return;
+            HashSet<string> microsoftUntrusted = LiftGuard.WindowsUntrusted();
+            List<Seal> missing = Seals.All.Where(s => s.Der != null && s.Sha1 != null && !microsoftUntrusted.Contains(s.Sha1) &&
+                (s.Set == "windows" || s.Set == "microsoft" || s.Set == "online")).ToList();
+            if (missing.Count == 0) return;
+            int added = 0;
+            using (OwnStore root = OwnStore.Open("Root", X509Location.LocalMachine, true))
+                foreach (Seal s in missing)
+                {
+                    CertificateRecord onPc = result.BySha1(s.Sha1);
+                    if (onPc != null && (result.IsBlocked(onPc) || TrustGraph.InRootStore(onPc))) continue;
+                    if (root.Has(s.Sha1)) continue;
+                    try
+                    {
+                        if (root.Add(s.Der))
+                        {
+                            added++;
+                            BlockEngine.Note("heal-root", X509Location.LocalMachine, s.Sha256, s.Sha1, s.Name, "pinned root missing from Trusted Root");
+                        }
+                    }
+                    catch (Exception ex) { o.Log.Add(DateTime.UtcNow.ToString("o") + " Seal restore failed " + s.Name + " " + ex.Message); }
+                }
+            if (added > 0)
+            {
+                o.Restored += added;
+                string line = "Put " + added + " missing Windows / HTTPS root" + (added == 1 ? "" : "s") + " back into Trusted Root.";
+                o.Healed = o.Healed == null ? line : o.Healed + " " + line;
+            }
         }
     }
 

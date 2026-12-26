@@ -128,6 +128,7 @@ namespace Kisib
             {
                 ArchiveVerification.Run(directory, Check);
                 ControlVerification.Run(directory, Check);
+                CertProtectionVerification.Run(directory, Check);
                 VerifyMetadata(directory);
                 VerifyIncidents(directory);
                 Check(Marshal.SizeOf(typeof(Native.CERT_CONTEXT)) == (IntPtr.Size == 8 ? 40 : 20), "CERT_CONTEXT size for this architecture");

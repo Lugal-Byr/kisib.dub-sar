@@ -184,14 +184,22 @@ namespace Kisib
                     get(byCountry, "country", claim.Key, claim.Key + " — " + name).Add(cert.Identity, claim.Value);
                     if (row == null) continue;
                     string why = claim.Value + " " + claim.Key;
-                    foreach (string tag in Split(row.Tags)) get(tags, "tag", tag, tag).Add(cert.Identity, why);
-                    foreach (string group in Split(row.YourGroup)) get(tags, "tag", group, group).Add(cert.Identity, why + " (your_group)");
-                    if (String.Equals(row.BricsPlus, "Y", StringComparison.OrdinalIgnoreCase)) get(tags, "tag", "🧱", "🧱").Add(cert.Identity, why + " (BRICS member, part of 🧱 BRIC)");
-                    if (row.Continent.Length > 0) get(byContinent, "continent", row.Continent, row.Continent).Add(cert.Identity, why + " (" + row.Continent + ")");
-                    if (row.Region.Length > 0) get(byRegion, "region", row.Region, row.Region + " (part of " + row.Continent + ")").Add(cert.Identity, why + " (" + row.Region + ")");
-                    CountryRow crown;
-                    if (row.CrownOf.Length == 2 && countries.TryGetValue(row.CrownOf, out crown))
-                        foreach (string tag in Split(crown.Tags)) get(tags, "tag", tag, tag).Add(cert.Identity, why + " (crown territory of " + row.CrownOf + ")");
+                    // Issuer C= still lists the certificate under that country. A bloc or continent tag comes from
+                    // the certificate's own subject C= or owner country: otherwise a US/global CA issued by a
+                    // Belgian, British or Irish root would join 👑 / 🏛️ and bloc rules would distrust chains
+                    // Windows and ordinary HTTPS still need.
+                    bool issuerOnly = claim.Value.StartsWith("issuer C=", StringComparison.Ordinal);
+                    if (!issuerOnly)
+                    {
+                        foreach (string tag in Split(row.Tags)) get(tags, "tag", tag, tag).Add(cert.Identity, why);
+                        foreach (string group in Split(row.YourGroup)) get(tags, "tag", group, group).Add(cert.Identity, why + " (your_group)");
+                        if (String.Equals(row.BricsPlus, "Y", StringComparison.OrdinalIgnoreCase)) get(tags, "tag", "🧱", "🧱").Add(cert.Identity, why + " (BRICS member, part of 🧱 BRIC)");
+                        CountryRow crown;
+                        if (row.CrownOf.Length == 2 && countries.TryGetValue(row.CrownOf, out crown))
+                            foreach (string tag in Split(crown.Tags)) get(tags, "tag", tag, tag).Add(cert.Identity, why + " (crown territory of " + row.CrownOf + ")");
+                    }
+                    if (row.Continent.Length > 0 && !issuerOnly) get(byContinent, "continent", row.Continent, row.Continent).Add(cert.Identity, why + " (" + row.Continent + ")");
+                    if (row.Region.Length > 0 && !issuerOnly) get(byRegion, "region", row.Region, row.Region + " (part of " + row.Continent + ")").Add(cert.Identity, why + " (" + row.Region + ")");
                 }
             }
             // My tags: a tag that is also a bloc joins the bloc; the rest stay private under My tags.
