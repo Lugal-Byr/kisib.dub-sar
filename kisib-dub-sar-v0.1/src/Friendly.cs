@@ -16,6 +16,8 @@ namespace Kisib
         private TabControl leftTabs;
         private TabPage storesTab, groupsTab, watchTab;
         private HashSet<string> rowBlocked = new HashSet<string>(StringComparer.Ordinal);
+        private List<BlockLogRow> whyLogCache;
+        private List<BlockRule> whyRuleCache;
         private readonly Label watchState = new Label { Dock = DockStyle.Top, Height = 44, Padding = new Padding(8), Font = new Font("Tahoma", 10F, FontStyle.Bold) };
         private ListView watchList;
         private readonly Label watchDot = new Label { Dock = DockStyle.Right, Width = 120, TextAlign = ContentAlignment.MiddleLeft };
@@ -40,14 +42,8 @@ namespace Kisib
             SetupGrid(watchList, new string[] { "Time", "Verdict", "Who is this", "Why", "Your block" }, new int[] { 60, 120, 260, 160, 140 });
             AddDenialMenu(watchList, null);
             watchList.DoubleClick += delegate { if (watchList.SelectedItems.Count > 0) OpenRefusalCard(watchList.SelectedItems[0].Tag as Denial); };
-            FlowLayoutPanel buttons = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 66, Padding = new Padding(4) };
-            foreach (KeyValuePair<string, Action> b in new Dictionary<string, Action> {
-                { "Live map", OpenLiveMap }, { "All denials", ShowDenials }, { "Rules", ShowRules }, { "Incident check", ShowIncidents } })
-            {
-                Action act = b.Value; Button button = new Button { Text = b.Key, AutoSize = true }; button.Click += delegate { act(); }; buttons.Controls.Add(button);
-            }
-            Label recent = new Label { Text = "Refused recently (newest first):", Dock = DockStyle.Top, Height = 20, Padding = new Padding(6, 4, 0, 0) };
-            watchTab.Controls.Add(watchList); watchTab.Controls.Add(recent); watchTab.Controls.Add(buttons); watchTab.Controls.Add(watchState);
+            Label recent = new Label { Text = "Refused recently (newest first). Double-click a row for the card.", Dock = DockStyle.Top, Height = 20, Padding = new Padding(6, 4, 0, 0) };
+            watchTab.Controls.Add(watchList); watchTab.Controls.Add(recent); watchTab.Controls.Add(watchState);
             leftTabs.TabPages.AddRange(new TabPage[] { storesTab, groupsTab, watchTab });
             leftTabs.SelectedIndexChanged += delegate
             {
@@ -62,7 +58,7 @@ namespace Kisib
         private void RefreshWatchTab()
         {
             bool on = denialWatcher != null;
-            watchState.Text = on ? "● Watching Windows certificate checks" : "○ Not watching. Watch > Watch for certificate denials (run as admin once).";
+            watchState.Text = on ? "Watching Windows certificate checks" : "Not watching. Advanced > Watch can turn this on (run as admin once).";
             watchState.ForeColor = on ? Color.SeaGreen : Color.DimGray;
             if (watchList == null) return;
             watchList.BeginUpdate(); watchList.Items.Clear();
@@ -99,10 +95,49 @@ namespace Kisib
 
         internal ListViewItem CertificateRow(CertificateRecord r)
         {
-            ListViewItem row = new ListViewItem(new string[] { r.SubjectShortName, r.IssuerShortName, r.SubjectCountry ?? "—", StatusOf(r), TagsOf(r),
-                CertificateRecord.Time(r.NotBefore), CertificateRecord.Time(r.NotAfter), r.FoundInText });
+            ListViewItem row = new ListViewItem(new string[] { r.SubjectShortName, r.IssuerShortName, r.SubjectCountry ?? "—", StatusOf(r), WhyBlockedShort(r),
+                r.NotAfter.HasValue ? r.NotAfter.Value.ToString("yyyy-MM-dd") : "—", TagsOf(r) });
             row.Tag = r;
             return row;
+        }
+
+        private void RefreshWhyCache()
+        {
+            try { whyLogCache = BlockEngine.ReadLog(); } catch (Exception) { whyLogCache = new List<BlockLogRow>(); }
+            try { whyRuleCache = BlockRules.Read(); } catch (Exception) { whyRuleCache = new List<BlockRule>(); }
+        }
+
+        internal string WhyBlockedShort(CertificateRecord c)
+        {
+            if (c == null || snapshot == null || !snapshot.IsBlocked(c)) return "";
+            if (whyLogCache == null || whyRuleCache == null) RefreshWhyCache();
+            List<string> parts = new List<string>();
+            List<BlockLogRow> mine = whyLogCache.Where(r => String.Equals(r.Sha1, c.Sha1, StringComparison.OrdinalIgnoreCase)).ToList();
+            BlockLogRow lastBlock = mine.LastOrDefault(r => r.Action == "block" && r.Result == "added");
+            BlockLogRow lastUndo = mine.LastOrDefault(r => r.Action == "unblock" && r.Result == "removed");
+            if (lastBlock != null && (lastUndo == null || String.CompareOrdinal(lastUndo.Time, lastBlock.Time) < 0) && !String.IsNullOrEmpty(lastBlock.Group))
+                parts.Add(PlainWhy(lastBlock.Group));
+            if (groups != null)
+                foreach (BlockRule rule in whyRuleCache)
+                {
+                    GroupNode g = groups.All.FirstOrDefault(x => x.Key == rule.GroupKey);
+                    if (g != null && g.Members.Contains(c.Identity) && !parts.Any(p => p.IndexOf(g.Label, StringComparison.OrdinalIgnoreCase) >= 0))
+                        parts.Add("bloc rule: " + g.Label);
+                }
+            if (parts.Count == 0)
+            {
+                if (snapshot.KisibBlockedSha1 != null && c.Sha1 != null && snapshot.KisibBlockedSha1.Contains(c.Sha1)) parts.Add("blocked by kisib");
+                else parts.Add("already in Windows Disallowed");
+            }
+            return String.Join("; ", parts.ToArray());
+        }
+
+        private static string PlainWhy(string group)
+        {
+            if (group == null) return "";
+            if (group.StartsWith("rule: ", StringComparison.OrdinalIgnoreCase)) return "bloc rule: " + group.Substring(6);
+            if (group.StartsWith("certificate ", StringComparison.OrdinalIgnoreCase)) return "you blocked this certificate";
+            return group;
         }
 
         // ---- 3. Card tab ------------------------------------------------------------------
@@ -110,7 +145,7 @@ namespace Kisib
         private readonly Label cardName = new Label { Dock = DockStyle.Top, Height = 30, Font = new Font("Tahoma", 13F, FontStyle.Bold), AutoEllipsis = true };
         private readonly Label cardIssuer = new Label { Dock = DockStyle.Top, Height = 20, AutoEllipsis = true };
         private readonly Label cardStatus = new Label { Dock = DockStyle.Top, Height = 24, Font = new Font("Tahoma", 10F, FontStyle.Bold) };
-        private readonly Label cardFacts = new Label { Dock = DockStyle.Top, Height = 92, AutoEllipsis = true };
+        private readonly Label cardFacts = new Label { Dock = DockStyle.Top, Height = 118, AutoEllipsis = true };
         private readonly FlowLayoutPanel cardButtons = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 36 };
 
         private TabPage BuildCardTab()
@@ -144,14 +179,16 @@ namespace Kisib
             cardIssuer.Text = "vouched for by " + c.IssuerShortName + (c.IssuerCountry != null ? " (" + c.IssuerCountry + ")" : "") + (c.Subject == c.Issuer ? "  — a root, it vouches for itself" : "");
             string status = StatusOf(c);
             bool blocked = status.StartsWith("BLOCKED", StringComparison.Ordinal);
-            cardStatus.Text = blocked ? "BLOCKED by your Disallowed list" : status.StartsWith("Trusted", StringComparison.Ordinal) ? "Trusted by Windows: " + status : status;
+            string why = WhyBlockedShort(c);
+            cardStatus.Text = blocked ? "BLOCKED" + (why.Length > 0 ? " — " + why : "") : status.StartsWith("Trusted", StringComparison.Ordinal) ? "Trusted by Windows: " + status : status;
             cardStatus.ForeColor = blocked ? Color.Firebrick : status.StartsWith("Trusted", StringComparison.Ordinal) ? Color.SeaGreen : Color.DimGray;
             string tags = TagsOf(c);
             string expiry = !c.NotAfter.HasValue ? "?" : c.NotAfter.Value < DateTime.UtcNow ? "EXPIRED " + c.NotAfter.Value.ToString("yyyy-MM-dd") : "valid until " + c.NotAfter.Value.ToString("yyyy-MM-dd");
             string owner = WhoIsWho.Owner(c), guard = TrustCategories.ProtectedBy(c);
-            cardFacts.Text = (owner != null ? "Owner: " + owner + "\r\n" : "") + (guard != null ? "PROTECTED by trusted category: " + guard + "\r\n" : "") +
+            cardFacts.Text = (why.Length > 0 ? "Why blocked: " + why + "\r\n" : "") +
+                (owner != null ? "Owner: " + owner + "\r\n" : "") + (guard != null ? "Protected: " + guard + " (bloc rules skip this)\r\n" : "") +
                 "Tags: " + (tags.Length > 0 ? tags : "none") + "\r\n" + expiry + "   ·   " + c.KeyAlgorithm + (c.KeySize.HasValue ? " " + c.KeySize.Value + "-bit" : "") +
-                (c.WeakReasons.Count > 0 ? "   ·   weak: " + String.Join(", ", c.WeakReasons.ToArray()) : "") + "\r\nSHA-1 " + c.Sha1;
+                (c.WeakReasons.Count > 0 ? "   ·   weak: " + String.Join(", ", c.WeakReasons.ToArray()) : "");
         }
 
         // ---- 4. Hide the [to test] / [documented] homework labels unless asked --------------
@@ -202,14 +239,13 @@ namespace Kisib
             InitializeReroute(tools, toolbar);
             InitializeShell(tools);
             Tidy(view); Tidy(block);
+            ParkAdvanced(menu, view, watch, tools);
 
-            // Toolbar: the daily actions.
-            toolbar.Controls.Add(new Label { Width = 12 });
-            Button map = new Button { Text = "Live map", AutoSize = true }; map.Click += delegate { OpenLiveMap(); };
+            // Toolbar: daily actions only. Watch, maps, programs and tools live under Advanced.
+            toolbar.Controls.Add(new Label { Width = 10 });
             denialsButton.Click += delegate { ShowDenials(); };
             Button allow = AllowButton("Allow", SelectedTarget);
-            Button toolsButton = new Button { Text = "Tools", AutoSize = true }; toolsButton.Click += delegate { ShowToolsPage(); };
-            toolbar.Controls.AddRange(new Control[] { map, denialsButton, allow, toolsButton });
+            toolbar.Controls.Add(allow);
 
             // Status bar: small sections on the right.
             refusedLink.LinkClicked += delegate { ShowDenials(); };
@@ -224,6 +260,26 @@ namespace Kisib
         {
             CertificateRecord c = SelectedCertificate();
             return c == null ? new AllowTarget { Certs = delegate { return new List<CertificateRecord>(); }, NothingWhy = "Select a blocked certificate in the list first." } : TargetFor(c);
+        }
+
+        private void ParkAdvanced(MainMenu menu, MenuItem view, MenuItem watch, MenuItem tools)
+        {
+            MenuItem advanced = new MenuItem("&Advanced");
+            menu.MenuItems.Remove(watch);
+            menu.MenuItems.Remove(tools);
+            advanced.MenuItems.Add(watch);
+            advanced.MenuItems.Add(tools);
+            MenuItem diagnostics = new MenuItem("&Diagnostics");
+            MoveMenuItems(view, diagnostics, "&History log", "Enumeration &summary", "Store &errors", "Show sources and test labels");
+            MenuItem help = menu.MenuItems.Cast<MenuItem>().First(m => m.Text == "&Help");
+            MoveMenuItems(help, diagnostics, "Feature &sources");
+            diagnostics.MenuItems.Add(optionalFeaturesMenu);
+            advanced.MenuItems.Add(diagnostics);
+            MenuItem helpItem = help;
+            int helpAt = menu.MenuItems.IndexOf(helpItem);
+            if (helpAt < 0) helpAt = menu.MenuItems.Count;
+            menu.MenuItems.Add(helpAt, advanced);
+            Tidy(view); Tidy(help); Tidy(advanced);
         }
 
         private static void MoveMenuItems(MenuItem from, MenuItem to, params string[] texts)

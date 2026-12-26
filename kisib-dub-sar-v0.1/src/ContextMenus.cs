@@ -59,6 +59,8 @@ namespace Kisib
             t.AppendLine("SPKI SHA-256: " + (c.SpkiSha256 ?? "—"));
             t.AppendLine("Found in: " + c.FoundInText);
             t.AppendLine("Blocked (in a Disallowed store): " + (blocked.Contains(c.Identity) ? "YES" : "no"));
+            string why = WhyBlockedShort(c);
+            if (why.Length > 0) t.AppendLine("Why blocked: " + why);
             t.AppendLine("Path to a trusted root: " + PathSummary(c));
             string tags = TagsOf(c);
             t.AppendLine("Tags: " + (tags.Length > 0 ? tags : "—"));
@@ -101,6 +103,7 @@ namespace Kisib
                 if (r == null || c.SpkiSha256 == null || !r.Has(c.SpkiSha256)) { ShowText("Install route", "No other path for this CA: nothing to install.\r\n\r\n" + PathsReport(c)); return; }
                 InstallRoute(snapshot.Paths.Missing(snapshot.Paths.Path(r, c.SpkiSha256)), c.SubjectShortName);
             });
+            certMenu.MenuItems.Add("Why is it blocked?", delegate { CertificateRecord c = sel(); if (c != null) ShowText("Why blocked — " + c.SubjectShortName, WhyBlockedText(c)); });
             certMenu.MenuItems.Add("Block this certificate...", delegate { BlockSelectedCertificate(); });
             certMenu.MenuItems.Add(AllowSubmenu("Allow", delegate
             {

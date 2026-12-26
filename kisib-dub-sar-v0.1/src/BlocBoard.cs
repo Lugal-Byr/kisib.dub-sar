@@ -39,7 +39,7 @@ namespace Kisib
             Label summary = new Label { Dock = DockStyle.Fill, ForeColor = Color.FromArgb(155, 28, 18) };
             FlowLayoutPanel actions = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 560, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
             Button keepBlocked = new Button { Text = "Block + keep blocked...", AutoSize = true, BackColor = Color.FromArgb(155, 28, 18), ForeColor = Color.White };
-            Button preview = new Button { Text = "Preview block...", AutoSize = true };
+            Button preview = new Button { Text = "Preview (dry run)", AutoSize = true };
             Button clear = new Button { Text = "Clear picks", AutoSize = true };
             Button unblockPicked = new Button { Text = "Unblock picked", AutoSize = true };
             CheckBox onlyHits = new CheckBox { Text = "Show only what this blocks", AutoSize = true, Padding = new Padding(0, 6, 8, 0) };
@@ -52,8 +52,8 @@ namespace Kisib
             SetupGrid(grid, new string[] { "C=", "Country", "Continent", "Blocs", "CA owners", "Roots", "Interm.", "Blocked now", "After this block", "Cross-signs", "Why" },
                 new int[] { 42, 170, 150, 90, 300, 55, 60, 95, 190, 150, 220 });
             Label foot = new Label { Dock = DockStyle.Bottom, Height = 38, Padding = new Padding(8, 4, 8, 0), ForeColor = SystemColors.GrayText,
-                Text = "Roots = self-signed certificates; the rest are intermediates and cross-signs, including ones only on the Microsoft list or CCADB (blockable before they arrive).\r\n" +
-                    "The preview adds every certificate sharing a key with a picked one and skips protected Windows essentials unless you tick them. Double-click a country to open it in the tree." };
+                Text = "Preview (dry run) shows how many roots and certificates a pick would hit, and which protected Windows / HTTPS essentials are skipped. Nothing changes until you confirm.\r\n" +
+                    "Double-click a country to open it in the tree." };
 
 
             Func<List<GroupNode>> pickedGroups = delegate { return groups == null ? new List<GroupNode>() : groups.Tags.Concat(groups.Continents).Where(g => picked.Contains(g.Key)).ToList(); };
@@ -166,10 +166,10 @@ namespace Kisib
                 }
                 grid.EndUpdate();
 
-                summary.Text = chosenGroups.Count == 0 ? "Pick blocs or continents above (right-click a tile to block or unblock just that one). Nothing changes until you press a button." :
-                    "Will block: " + roots + " roots + " + inters + " intermediates from " + countriesHit + " countries   (" + String.Join(" + ", chosenGroups.Select(g => g.Label).ToArray()) + ")\r\n" +
-                    (w == null ? "" : w.Rerouted.Count + " CAs stay reachable through other roots · " + w.Cut.Count + " cut off" + (w.Leaks.Count > 0 ? " · " + w.Leaks.Count + " LEAK" : "") + " · ") +
-                    guarded + " protected (Windows essentials) skipped · " + chosen.Count(id => groups.Blocked.Contains(id)) + " already blocked";
+                summary.Text = chosenGroups.Count == 0 ? "Pick blocs or continents above. Preview (dry run) shows the hit list before anything is blocked." :
+                    "Dry run: " + roots + " roots + " + inters + " intermediates from " + countriesHit + " countries would be blocked (" + String.Join(" + ", chosenGroups.Select(g => g.Label).ToArray()) + ").\r\n" +
+                    guarded + " protected Windows / HTTPS essentials skipped · " + chosen.Count(id => groups.Blocked.Contains(id)) + " already blocked" +
+                    (w == null ? "" : " · " + w.Rerouted.Count + " CAs stay reachable · " + w.Cut.Count + " cut off" + (w.Leaks.Count > 0 ? " · " + w.Leaks.Count + " still have another way in" : ""));
                 preview.Enabled = keepBlocked.Enabled = adding.Count > 0 || chosenGroups.Count > 0;
             };
 

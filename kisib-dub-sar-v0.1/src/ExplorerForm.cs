@@ -20,6 +20,9 @@ namespace Kisib
         private readonly Label status = new Label();
         private readonly LinkLabel errorsLink = new LinkLabel();
         private readonly Button refresh = new Button();
+        private readonly Button undoButton = new Button();
+        private readonly Button healButton = new Button();
+        private readonly FlowLayoutPanel toolbar = new FlowLayoutPanel();
         private readonly MenuItem refreshMenu;
         private readonly List<string> sessionLog = new List<string>();
         private readonly string sourceDirectory;
@@ -85,11 +88,9 @@ namespace Kisib
             InitializeContextMenus();
             InitializeLiveMap(view);
 
-            FlowLayoutPanel toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 34, Padding = new Padding(3), WrapContents = false };
+            toolbar.Dock = DockStyle.Top; toolbar.Height = 36; toolbar.Padding = new Padding(4, 4, 4, 2); toolbar.WrapContents = false;
             refresh.Text = "Refresh"; refresh.AutoSize = true; refresh.Click += delegate { StartScan(); };
-            Button logButton = new Button { Text = "History log", AutoSize = true };
-            logButton.Click += delegate { ShowLog(); };
-            toolbar.Controls.AddRange(new Control[] { refresh });
+            toolbar.Controls.Add(refresh);
             InitializeBlocking(menu, toolbar);
             Panel addressPanel = new Panel { Dock = DockStyle.Top, Height = 29, Padding = new Padding(7, 3, 3, 3) };
             Label addressLabel = new Label { Text = "Address", Dock = DockStyle.Left, Width = 60, TextAlign = ContentAlignment.MiddleLeft };
@@ -113,9 +114,9 @@ namespace Kisib
             list.Dock = DockStyle.Fill; list.View = View.Details; list.FullRowSelect = true;
             list.MultiSelect = false; list.HideSelection = false; list.GridLines = false;
             list.AccessibleName = "Certificates in the selected store";
-            list.Columns.Add("Subject CN", 230); list.Columns.Add("Issuer CN", 210);
-            list.Columns.Add("C=", 40); list.Columns.Add("Status", 160); list.Columns.Add("Tags", 110);
-            list.Columns.Add("Not before", 150); list.Columns.Add("Not after", 150); list.Columns.Add("Found in (stores)", 420);
+            list.Columns.Add("Name", 220); list.Columns.Add("Issuer", 200);
+            list.Columns.Add("Country", 64); list.Columns.Add("Status", 140); list.Columns.Add("Why blocked", 240);
+            list.Columns.Add("Expires", 110); list.Columns.Add("Tags", 100);
             list.OwnerDraw = true;
             list.DrawColumnHeader += delegate(object sender, DrawListViewColumnHeaderEventArgs e) { e.DrawDefault = true; };
             list.DrawSubItem += DrawCertificateCell;
@@ -129,13 +130,6 @@ namespace Kisib
             list.SelectedIndexChanged += delegate { ShowCertificate(); };
             right.Panel1.Controls.Add(list);
 
-            FlowLayoutPanel hashToolbar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(2), WrapContents = true };
-            Button sha1 = new Button { Text = "Copy SHA-1", AutoSize = true };
-            Button sha256 = new Button { Text = "Copy SHA-256", AutoSize = true };
-            Button spki = new Button { Text = "Copy SPKI SHA-256", AutoSize = true };
-            sha1.Click += delegate { CopyHash(false); }; sha256.Click += delegate { CopyHash(true); };
-            spki.Click += delegate { CopySpkiHash(); };
-            hashToolbar.Controls.AddRange(new Control[] { sha1, sha256, spki });
             details.Dock = DockStyle.Fill; details.Multiline = true; details.ReadOnly = true;
             details.ScrollBars = ScrollBars.Both; details.WordWrap = false;
             details.BackColor = SystemColors.Window; details.Font = new Font("Consolas", 9F);
@@ -147,9 +141,9 @@ namespace Kisib
             issuerDetails.AccessibleName = "Recorded issuer name; issuer certificate and chain not yet verified";
             issuerDetails.Text = "Select a certificate to inspect its recorded issuer name.";
             TabControl detailTabs = new TabControl { Dock = DockStyle.Fill };
-            TabPage detailTab = new TabPage("Raw");
+            TabPage detailTab = new TabPage("Details");
             TabPage issuerTab = new TabPage("Issuer");
-            detailTab.Controls.Add(details); detailTab.Controls.Add(hashToolbar);
+            detailTab.Controls.Add(details);
             issuerTab.Controls.Add(issuerDetails);
             detailTabs.TabPages.Add(BuildCardTab()); detailTabs.TabPages.Add(detailTab); detailTabs.TabPages.Add(issuerTab);
             right.Panel2.Controls.Add(detailTabs);
@@ -307,6 +301,7 @@ namespace Kisib
             foreach (TreeNode oldRoot in groupTree.Nodes) CollectExpanded(oldRoot, expanded);
             snapshot = result;
             TrustCategories.ProtectionSnapshot = result;
+            RefreshWhyCache();
             if (history == null || history.FailedWrites > 0) sessionLog.AddRange(result.Log);
             tree.BeginUpdate();
             TreeNode root;
@@ -348,13 +343,14 @@ namespace Kisib
             if (selectedCertificate != null)
                 foreach (ListViewItem row in list.Items)
                     if (String.Equals(((CertificateRecord)row.Tag).Sha1, selectedCertificate.Sha1, StringComparison.OrdinalIgnoreCase)) { row.Selected = true; row.EnsureVisible(); break; }
-            status.Text = (history != null ? HistoryStatus() + " | " : "") + ClockStatus(result) + " | " + result.Certificates.Count + " certificates in " + result.PhysicalCount + " stores";
+            status.Text = ClockStatus(result) + " | " + result.Certificates.Count + " certificates";
+            int blockedNow = result.Blocked == null ? 0 : result.Blocked.Count;
+            if (blockedNow > 0) status.Text += " | " + blockedNow + " blocked";
             errorsLink.Text = result.Errors.Count + " errors";
-            DateTime? msList = MicrosoftList.Updated;
-            status.Text += " | MS list: " + (msList.HasValue ? msList.Value.ToString("yyyy-MM-dd") : "not loaded (Block > Update)") + " | CCADB: " + (Ccadb.Updated.HasValue ? Ccadb.Updated.Value.ToString("yyyy-MM-dd") : "not loaded") + (ruleStatus.Length > 0 ? " | " + ruleStatus : "");
+            if (ruleStatus.Length > 0) status.Text += " | " + ruleStatus;
             int leaks = LeakCount();
             lastLeaks = leaks;
-            if (leaks > 0) status.Text += " | LEAKS: " + leaks + " blocked CAs still have a way in (Tools > Reroute check)";
+            if (leaks > 0) status.Text += " | " + leaks + " blocked CA" + (leaks == 1 ? "" : "s") + " still reachable (Advanced > Tools > Reroute check)";
             status.Text += " | checked " + DateTime.Now.ToString("HH:mm");
             // The result of what you just did stays in front for a minute instead of vanishing under the rescan.
             if (lastSay != null && (DateTime.Now - lastSayAt).TotalSeconds < 60) status.Text = lastSay + "   ||   " + status.Text;
@@ -512,6 +508,8 @@ namespace Kisib
             UpdateCard(cert);
             if (cert == null) { details.Text = nodeDetails; issuerDetails.Text = "Select a certificate to inspect its recorded issuer name."; return; }
             StringBuilder text = new StringBuilder();
+            string why = WhyBlockedShort(cert);
+            if (why.Length > 0) { text.AppendLine("Why blocked: " + why); text.AppendLine(); }
             text.AppendLine("Subject: " + cert.Subject); text.AppendLine("Issuer: " + cert.Issuer);
             text.AppendLine("Subject CN: " + (cert.SubjectCn ?? "[absent or ambiguous]"));
             text.AppendLine("Issuer CN: " + (cert.IssuerCn ?? "[absent or ambiguous]"));
@@ -700,7 +698,7 @@ namespace Kisib
             {
                 ListViewItem left = (ListViewItem)x, right = (ListViewItem)y;
                 CertificateRecord a = (CertificateRecord)left.Tag, b = (CertificateRecord)right.Tag;
-                int comparison = column == 5 ? Nullable.Compare(a.NotBefore, b.NotBefore) : column == 6 ? Nullable.Compare(a.NotAfter, b.NotAfter) :
+                int comparison = column == 5 ? Nullable.Compare(a.NotAfter, b.NotAfter) :
                     StringComparer.OrdinalIgnoreCase.Compare(left.SubItems[column].Text, right.SubItems[column].Text);
                 return ascending ? comparison : -comparison;
             }
